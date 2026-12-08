@@ -6,9 +6,21 @@ interface RateLimitStore {
 
 const store: RateLimitStore = {};
 
+export function getClientIp(req: NextRequest): string {
+  const forwarded = req.headers.get('x-forwarded-for');
+  if (forwarded) {
+    const first = forwarded.split(',')[0]?.trim();
+    if (first) return first;
+  }
+  const realIp = req.headers.get('x-real-ip')?.trim();
+  if (realIp) return realIp;
+  return req.ip || 'unknown';
+}
+
 export interface RateLimitOptions {
   interval?: number;
   maxRequests?: number;
+  prefix?: string;
   keyGenerator?: (req: NextRequest) => string;
 }
 
@@ -16,19 +28,26 @@ export function createRateLimiter(options: RateLimitOptions = {}) {
   const {
     interval = 60000,
     maxRequests = 60,
-    keyGenerator = (req) => req.ip || 'anonymous',
+    prefix = 'global',
+    keyGenerator = getClientIp,
   } = options;
 
   return (req: NextRequest) => {
-    const key = keyGenerator(req);
     const now = Date.now();
 
-    if (!store[key]) {
-      store[key] = { count: 1, resetTime: now + interval };
-      return null;
+    // Prune expired keys occasionally to avoid unbounded memory growth
+    const keys = Object.keys(store);
+    if (keys.length > 500) {
+      for (const k of keys) {
+        if (now > store[k].resetTime) {
+          delete store[k];
+        }
+      }
     }
 
-    if (now > store[key].resetTime) {
+    const key = `${prefix}:${keyGenerator(req)}`;
+
+    if (!store[key] || now > store[key].resetTime) {
       store[key] = { count: 1, resetTime: now + interval };
       return null;
     }
@@ -36,7 +55,7 @@ export function createRateLimiter(options: RateLimitOptions = {}) {
     store[key].count++;
 
     if (store[key].count > maxRequests) {
-      const retryAfter = Math.ceil((store[key].resetTime - now) / 1000);
+      const retryAfter = Math.max(1, Math.ceil((store[key].resetTime - now) / 1000));
       return NextResponse.json(
         { error: 'Terlalu banyak permintaan. Silakan coba lagi nanti.' },
         {

@@ -49,11 +49,11 @@ export async function GET(req: Request) {
 
       const currentUserId = (session.user as any).id;
       const isAdmin = (session.user as any).role === "ADMIN";
-      if (!isAdmin && booking.userId && booking.userId !== currentUserId) {
+      if (!isAdmin && (!booking.userId || booking.userId !== currentUserId)) {
         return NextResponse.json({ error: "Akses ditolak" }, { status: 403 });
       }
 
-      // Generate invoice
+      // Generate invoice atomically (upsert avoids P2002 race condition)
       const invoiceNumber = `INV-${new Date().getFullYear()}${String(new Date().getMonth() + 1).padStart(2, '0')}-${booking.id.slice(-6).toUpperCase()}`;
       const totalAmount =
         booking.totalPrice +
@@ -61,8 +61,10 @@ export async function GET(req: Request) {
         (booking.extraCost || 0);
       const isPaid = booking.status === 'COMPLETED' || booking.fullPaid;
 
-      invoice = await prisma.invoice.create({
-        data: {
+      invoice = await prisma.invoice.upsert({
+        where: { bookingId: booking.id },
+        update: {},
+        create: {
           bookingId: booking.id,
           invoiceNumber,
           subtotal: booking.totalPrice,
@@ -90,7 +92,7 @@ export async function GET(req: Request) {
     // Cek akses
     const currentUserId = (session.user as any).id;
     const isAdmin = (session.user as any).role === "ADMIN";
-    if (!isAdmin && invoice.booking?.userId && invoice.booking.userId !== currentUserId) {
+    if (!isAdmin && (!invoice.booking?.userId || invoice.booking.userId !== currentUserId)) {
       return NextResponse.json({ error: "Akses ditolak" }, { status: 403 });
     }
 

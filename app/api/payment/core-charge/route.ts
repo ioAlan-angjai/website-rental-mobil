@@ -54,11 +54,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Booking tidak ditemukan" }, { status: 404 });
     }
 
-    // Ownership check
+    // Ownership check (guest bookings with userId === null are restricted to ADMIN)
     const currentUserId = (session.user as any).id;
     const isUserAdmin = (session.user as any).role === "ADMIN";
-    if (!isUserAdmin && booking.userId && booking.userId !== currentUserId) {
+    if (!isUserAdmin && (!booking.userId || booking.userId !== currentUserId)) {
       return NextResponse.json({ error: "Akses ditolak" }, { status: 403 });
+    }
+
+    if (paymentType === "DP" && booking.dpPaid) {
+      return NextResponse.json({ error: "DP untuk booking ini sudah dibayar" }, { status: 400 });
+    }
+    if (paymentType === "FULL_PAYMENT" && booking.fullPaid) {
+      return NextResponse.json({ error: "Booking ini sudah lunas" }, { status: 400 });
     }
 
     // Calculate Amount strictly on server

@@ -7,8 +7,10 @@ export async function GET(req: NextRequest) {
   try {
     const { searchParams } = new URL(req.url);
     
-    const page = Math.max(1, parseInt(searchParams.get('page') || '1'));
-    const limit = Math.min(20, parseInt(searchParams.get('limit') || '12'));
+    const rawPage = parseInt(searchParams.get('page') || '1', 10);
+    const rawLimit = parseInt(searchParams.get('limit') || '12', 10);
+    const page = Number.isFinite(rawPage) ? Math.max(1, rawPage) : 1;
+    const limit = Number.isFinite(rawLimit) ? Math.min(20, Math.max(1, rawLimit)) : 12;
     const skip = (page - 1) * limit;
     
     const category = searchParams.get('category');
@@ -40,9 +42,14 @@ export async function GET(req: NextRequest) {
     }
 
     if (minPrice || maxPrice) {
+      const parsedMin = minPrice ? parseInt(minPrice, 10) : NaN;
+      const parsedMax = maxPrice ? parseInt(maxPrice, 10) : NaN;
+      if ((minPrice && !Number.isFinite(parsedMin)) || (maxPrice && !Number.isFinite(parsedMax))) {
+        return NextResponse.json({ error: "Filter harga harus berupa angka" }, { status: 400 });
+      }
       where.pricePerDay = {};
-      if (minPrice) where.pricePerDay.gte = parseInt(minPrice);
-      if (maxPrice) where.pricePerDay.lte = parseInt(maxPrice);
+      if (Number.isFinite(parsedMin)) where.pricePerDay.gte = parsedMin;
+      if (Number.isFinite(parsedMax)) where.pricePerDay.lte = parsedMax;
     }
 
     const [cars, total] = await Promise.all([

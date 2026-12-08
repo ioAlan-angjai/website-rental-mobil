@@ -15,7 +15,25 @@ async function main() {
   await prisma.testimonial.deleteMany({});
   await prisma.setting.deleteMany({});
 
-  // 1. Create Admin User
+  // 1. Create Owner User
+  const ownerPassword = await hash('ownerpassword123', 12);
+  const owner = await prisma.user.upsert({
+    where: { email: 'owner@rentalmobil.com' },
+    update: {
+      password: ownerPassword,
+      role: 'OWNER',
+    },
+    create: {
+      email: 'owner@rentalmobil.com',
+      name: 'Owner RentalMobil Jogja',
+      password: ownerPassword,
+      role: 'OWNER',
+      phone: '+6281122334455',
+    },
+  });
+  console.log('✅ Owner user created:', owner.email);
+
+  // 2. Create Admin User
   const adminPassword = await hash('adminpassword123', 12);
   const admin = await prisma.user.upsert({
     where: { email: 'admin@rentalmobil.com' },

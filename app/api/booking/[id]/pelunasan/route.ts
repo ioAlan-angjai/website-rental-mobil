@@ -38,7 +38,7 @@ export async function GET(
     const currentUserId = (session.user as any).id;
     const isAdmin = (session.user as any).role === "ADMIN";
 
-    if (!isAdmin && booking.userId && booking.userId !== currentUserId) {
+    if (!isAdmin && (!booking.userId || booking.userId !== currentUserId)) {
       return NextResponse.json(
         { error: "Anda tidak memiliki akses ke pemesanan ini" },
         { status: 403 }
@@ -92,10 +92,25 @@ export async function POST(
     const currentUserId = (session.user as any).id;
     const isAdmin = (session.user as any).role === "ADMIN";
 
-    if (!isAdmin && booking.userId && booking.userId !== currentUserId) {
+    if (!isAdmin && (!booking.userId || booking.userId !== currentUserId)) {
       return NextResponse.json(
         { error: "Anda tidak memiliki akses ke pemesanan ini" },
         { status: 403 }
+      );
+    }
+
+    const allowedStatuses = ["DP_CONFIRMED", "IN_PROGRESS", "WAITING_RETURN", "WAITING_PAYMENT"];
+    if (!allowedStatuses.includes(booking.status)) {
+      return NextResponse.json(
+        { error: `Pelunasan tidak dapat dilakukan pada status ${booking.status}` },
+        { status: 400 }
+      );
+    }
+
+    if (!paymentProof) {
+      return NextResponse.json(
+        { error: "Bukti pembayaran pelunasan wajib diunggah" },
+        { status: 400 }
       );
     }
 
@@ -126,48 +141,48 @@ export async function POST(
       );
     }
 
-    // Update booking state: menunggu verifikasi pelunasan dari admin
-    const updatedBooking = await prisma.booking.update({
-      where: { id: params.id },
-      data: {
-        status: "WAITING_PAYMENT",
-        paymentMethod: paymentMethod || booking.paymentMethod,
-        notes: notes ? `${booking.notes || ''} | Pelunasan: ${notes}` : booking.notes,
-      },
-    });
-
-    // Simpan file bukti pelunasan fisik ke disk
+    // Simpan file bukti pelunasan fisik sebelum transaksi DB
     const savedProofUrl = await saveBase64Image(paymentProof, "payments");
 
-    // Create / update payment record untuk pelunasan — cegah duplikat
-    const existingPendingPayment = await prisma.payment.findFirst({
-      where: { bookingId: booking.id, type: "FULL_PAYMENT", status: "PENDING" },
-    });
+    const updatedBooking = await prisma.$transaction(async (tx) => {
+      const updated = await tx.booking.update({
+        where: { id: params.id },
+        data: {
+          status: "WAITING_PAYMENT",
+          paymentMethod: paymentMethod || booking.paymentMethod,
+          notes: notes ? `${booking.notes || ''} | Pelunasan: ${notes}` : booking.notes,
+        },
+      });
 
-    if (existingPendingPayment) {
-      // Update bukti yang sudah ada (user upload ulang setelah reject)
-      await prisma.payment.update({
-        where: { id: existingPendingPayment.id },
-        data: {
-          amount: remainingAmount,
-          method: paymentMethod || "BCA_TRANSFER",
-          proofImage: savedProofUrl,
-          uploadedAt: new Date(),
-        },
+      const existingPendingPayment = await tx.payment.findFirst({
+        where: { bookingId: booking.id, type: "FULL_PAYMENT", status: "PENDING" },
       });
-    } else {
-      // Buat record baru
-      await prisma.payment.create({
-        data: {
-          bookingId: booking.id,
-          amount: remainingAmount,
-          type: "FULL_PAYMENT",
-          method: paymentMethod || "BCA_TRANSFER",
-          status: "PENDING",
-          proofImage: savedProofUrl,
-        },
-      });
-    }
+
+      if (existingPendingPayment) {
+        await tx.payment.update({
+          where: { id: existingPendingPayment.id },
+          data: {
+            amount: remainingAmount,
+            method: paymentMethod || "BCA_TRANSFER",
+            proofImage: savedProofUrl,
+            uploadedAt: new Date(),
+          },
+        });
+      } else {
+        await tx.payment.create({
+          data: {
+            bookingId: booking.id,
+            amount: remainingAmount,
+            type: "FULL_PAYMENT",
+            method: paymentMethod || "BCA_TRANSFER",
+            status: "PENDING",
+            proofImage: savedProofUrl,
+          },
+        });
+      }
+
+      return updated;
+    });
 
     // Notifikasi admin bahwa user mengirim bukti pelunasan
     const adminUsers = await prisma.user.findMany({

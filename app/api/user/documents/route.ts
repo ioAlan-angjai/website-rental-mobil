@@ -37,16 +37,17 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Validasi tipe file (gambar)
-    if (!file.type.startsWith("image/")) {
+    // Validasi tipe file (strict allowlist, tolak SVG untuk cegah Stored XSS)
+    const allowedMimeTypes = ["image/jpeg", "image/png", "image/webp"];
+    if (!allowedMimeTypes.includes(file.type)) {
       return NextResponse.json(
-        { error: "File harus berupa gambar" },
+        { error: "Format file harus JPG, PNG, atau WEBP" },
         { status: 400 }
       );
     }
 
-    // Simpan file fisik ke public/uploads/documents
-    const fileUrl = await saveUploadedFile(file, "documents", file.name);
+    // Simpan file fisik ke private storage (Supabase private bucket / storage/private)
+    const fileUrl = await saveUploadedFile(file, "documents");
 
     // Simpan path ke database
     const updateData = type === "ktp" ? { ktpImage: fileUrl } : { simImage: fileUrl };

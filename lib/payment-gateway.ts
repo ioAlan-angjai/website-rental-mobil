@@ -380,10 +380,20 @@ export function verifyMidtransSignature(
   serverKey: string,
   signatureKey: string
 ): boolean {
+  if (!orderId || !statusCode || !grossAmount || !serverKey || !signatureKey) {
+    return false;
+  }
+
   const hash = crypto
     .createHash('sha512')
     .update(`${orderId}${statusCode}${grossAmount}${serverKey}`)
     .digest('hex');
 
-  return hash === signatureKey;
+  const hashBuf = Buffer.from(hash, 'utf8');
+  const sigBuf = Buffer.from(signatureKey.toLowerCase(), 'utf8');
+  if (hashBuf.length !== sigBuf.length) {
+    return false;
+  }
+
+  return crypto.timingSafeEqual(hashBuf, sigBuf);
 }

@@ -6,6 +6,25 @@ export async function middleware(request: NextRequest) {
   const token = await getToken({ req: request, secret: process.env.NEXTAUTH_SECRET });
   const { pathname } = request.nextUrl;
 
+  // Protect owner API routes: must be logged in as OWNER
+  if (pathname.startsWith('/api/owner')) {
+    if (!token || token.role !== 'OWNER') {
+      return NextResponse.json(
+        { error: 'Akses Ditolak: Memerlukan Sesi Owner' },
+        { status: token ? 403 : 401 }
+      );
+    }
+  }
+
+  // Protect owner page routes: must be logged in as OWNER
+  if (pathname.startsWith('/owner') || pathname === '/owner') {
+    if (!token || token.role !== 'OWNER') {
+      const loginUrl = new URL('/login', request.url);
+      loginUrl.searchParams.set('callbackUrl', pathname);
+      return NextResponse.redirect(loginUrl);
+    }
+  }
+
   // Protect admin API routes: must be logged in as ADMIN
   if (pathname.startsWith('/api/admin')) {
     if (!token || token.role !== 'ADMIN') {
@@ -35,9 +54,14 @@ export async function middleware(request: NextRequest) {
     }
   }
 
-  // If already logged in as ADMIN and trying to go to login, redirect to admin dashboard
-  if (pathname === '/login' && token && token.role === 'ADMIN') {
-    return NextResponse.redirect(new URL('/admin', request.url));
+  // If already logged in as ADMIN or OWNER and trying to go to login, redirect to respective dashboard
+  if (pathname === '/login' && token) {
+    if (token.role === 'OWNER') {
+      return NextResponse.redirect(new URL('/owner', request.url));
+    }
+    if (token.role === 'ADMIN') {
+      return NextResponse.redirect(new URL('/admin', request.url));
+    }
   }
 
   return NextResponse.next();
@@ -45,6 +69,9 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
+    '/owner',
+    '/owner/:path*',
+    '/api/owner/:path*',
     '/admin',
     '/admin/:path*',
     '/api/admin/:path*',

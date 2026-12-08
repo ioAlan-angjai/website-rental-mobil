@@ -12,6 +12,9 @@ export async function POST(
 ) {
   try {
     const session = await getServerSession(authOptions);
+    if (!session?.user) {
+      return ApiResponseBuilder.unauthorized('Silakan login terlebih dahulu');
+    }
     const { id: bookingId } = params;
     
     const formData = await req.formData();
@@ -25,7 +28,7 @@ export async function POST(
     const savedProofUrl = await saveBase64Image(proofImage, "payments");
 
     const validMethods = ['QRIS', 'BCA_TRANSFER', 'BNI_TRANSFER', 'MANDIRI_TRANSFER'];
-    if (paymentMethod && !validMethods.includes(paymentMethod)) {
+    if (!paymentMethod || !validMethods.includes(paymentMethod)) {
       return ApiResponseBuilder.validationError(
         'Metode pembayaran tidak valid',
         { paymentMethod: `Harus salah satu dari: ${validMethods.join(', ')}` }
@@ -53,11 +56,8 @@ export async function POST(
     const isUserAdmin = (session?.user as any)?.role === "ADMIN";
 
     if (
-      session?.user &&
       !isUserAdmin &&
-      booking.userId &&
-      currentUserId &&
-      booking.userId !== currentUserId
+      (!booking.userId || !currentUserId || booking.userId !== currentUserId)
     ) {
       return ApiResponseBuilder.forbidden('Anda tidak memiliki akses ke booking ini');
     }
@@ -131,8 +131,9 @@ export async function POST(
     return ApiResponseBuilder.success({
       message: "Bukti pembayaran berhasil diupload. Menunggu verifikasi admin.",
       booking: {
-        ...booking,
-        status: "WAITING_DP"
+        id: booking.id,
+        status: "WAITING_DP",
+        paymentMethod,
       }
     });
 

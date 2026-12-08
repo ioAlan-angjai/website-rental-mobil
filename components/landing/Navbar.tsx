@@ -146,6 +146,14 @@ export function Navbar() {
                   <p className="text-xs font-bold text-[#1A1A1A] truncate">{user?.name || 'Pengguna'}</p>
                   <p className="text-[11px] text-[#756A68] truncate">{user?.email}</p>
                 </div>
+                {user?.role === 'OWNER' && (
+                  <DropdownMenuItem className="p-0 focus:bg-[#F8F7F6] rounded-lg">
+                    <Link href="/owner" className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#1A1A1A] font-medium">
+                      <LayoutDashboard size={13} className="text-[#756A68]" />
+                      Dashboard Owner
+                    </Link>
+                  </DropdownMenuItem>
+                )}
                 {user?.role === 'ADMIN' && (
                   <DropdownMenuItem className="p-0 focus:bg-[#F8F7F6] rounded-lg">
                     <Link href="/admin" className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-[#1A1A1A] font-medium">
@@ -296,6 +304,14 @@ export function Navbar() {
                         Riwayat
                       </Link>
                     </SheetClose>
+                    {user?.role === 'OWNER' && (
+                      <SheetClose className="p-0 border-0 bg-transparent w-full cursor-pointer col-span-2">
+                        <Link href="/owner" className="w-full flex items-center justify-start gap-1.5 h-8 px-2.5 text-xs font-semibold rounded-lg border border-[#D7CDCC] text-[#2B2322] hover:bg-[#F8F7F6] transition-all">
+                          <LayoutDashboard size={12} className="text-[#756A68]" />
+                          Dashboard Owner
+                        </Link>
+                      </SheetClose>
+                    )}
                     {user?.role === 'ADMIN' && (
                       <SheetClose className="p-0 border-0 bg-transparent w-full cursor-pointer col-span-2">
                         <Link href="/admin" className="w-full flex items-center justify-start gap-1.5 h-8 px-2.5 text-xs font-semibold rounded-lg border border-[#D7CDCC] text-[#2B2322] hover:bg-[#F8F7F6] transition-all">

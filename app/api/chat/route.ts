@@ -3,6 +3,9 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import prisma from "@/lib/prisma";
 import { generateChatbotReply, ChatHistoryItem } from "@/lib/gemini-chatbot";
+import { getEndpointLimiter } from "@/lib/middleware-rate-limit";
+
+const chatPostLimiter = getEndpointLimiter("POST /api/chat", { maxRequests: 20 });
 
 export const dynamic = "force-dynamic";
 
@@ -44,6 +47,9 @@ export async function GET() {
 
 // POST: Kirim pesan baru dari user (dan balas otomatis via Gemini AI bila handledBy === "AI")
 export async function POST(req: NextRequest) {
+  const rateLimitResponse = chatPostLimiter(req);
+  if (rateLimitResponse) return rateLimitResponse;
+
   try {
     const session = await getServerSession(authOptions);
     if (!session?.user || !(session.user as any).id) {

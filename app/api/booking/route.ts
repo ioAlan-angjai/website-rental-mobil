@@ -126,106 +126,105 @@ export async function POST(req: NextRequest) {
       return ApiResponseBuilder.notFound('Mobil');
     }
 
-    if (car.status !== "AVAILABLE") {
+    if (car.status === "MAINTENANCE") {
       return ApiResponseBuilder.error('CONFLICT', 'Mobil sedang tidak tersedia untuk disewa. Silakan pilih mobil lain atau waktu lain');
     }
 
-     let driverFeePerDay = 0;
-     if (serviceType === "DENGAN_DRIVER") {
-       try {
-         const driverSetting = await prisma.setting.findUnique({
-           where: { key: "DRIVER_FEE_PER_DAY" },
-         });
-         driverFeePerDay = driverSetting ? parseInt(driverSetting.value, 10) : 150000;
-       } catch (err) {
-         logError(createApiError('DATABASE_ERROR', 'Failed to fetch driver fee'), 'Booking - Driver Fee');
-         driverFeePerDay = 150000;
-       }
-     }
-
-     const diffMs = end.getTime() - start.getTime();
-     const rentalDays = Math.max(1, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
-     const dailyRate = car.pricePerDay + driverFeePerDay;
-     const basePrice = rentalDays * dailyRate;
-     const discountAmount = 0;
-     const dpAmount = Math.floor(basePrice * 0.5);
-     const totalPrice = basePrice - discountAmount;
-
-     let userIdToConnect = (session?.user as any)?.id;
-     if (!userIdToConnect && session?.user?.email) {
-       const dbUser = await prisma.user.findUnique({
-         where: { email: session.user.email },
-         select: { id: true },
-       });
-       if (dbUser) userIdToConnect = dbUser.id;
-     }
-
-     if (!userIdToConnect) {
-       return ApiResponseBuilder.unauthorized('Akun pengguna tidak ditemukan. Silakan login ulang');
-     }
-
-      let ktpImage = null;
-      let simImage = null;
-
-      if (process.env.NODE_ENV === 'production') {
-        ktpImage = ktpBookingImage || null;
-        simImage = simBookingImage || null;
-      } else {
-        ktpImage = await saveBase64Image(ktpBookingImage, "documents");
-        simImage = await saveBase64Image(simBookingImage, "documents");
+    let driverFeePerDay = 0;
+    if (serviceType === "DENGAN_DRIVER") {
+      try {
+        const driverSetting = await prisma.setting.findUnique({
+          where: { key: "DRIVER_FEE_PER_DAY" },
+        });
+        const parsedFee = driverSetting ? parseInt(driverSetting.value, 10) : 150000;
+        driverFeePerDay = Number.isFinite(parsedFee) && parsedFee >= 0 ? parsedFee : 150000;
+      } catch (err) {
+        logError(createApiError('DATABASE_ERROR', 'Failed to fetch driver fee'), 'Booking - Driver Fee');
+        driverFeePerDay = 150000;
       }
+    }
 
-     const booking = await prisma.$transaction(async (tx) => {
-       const existingBookings = await tx.$queryRaw<Array<{id: string}>>`
+    const diffMs = end.getTime() - start.getTime();
+    const rentalDays = Math.max(1, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
+    const dailyRate = car.pricePerDay + driverFeePerDay;
+    const basePrice = rentalDays * dailyRate;
+    const discountAmount = 0;
+    const dpAmount = Math.floor(basePrice * 0.5);
+    const totalPrice = basePrice - discountAmount;
+
+    let userIdToConnect = (session?.user as any)?.id;
+    if (!userIdToConnect && session?.user?.email) {
+      const dbUser = await prisma.user.findUnique({
+        where: { email: session.user.email },
+        select: { id: true },
+      });
+      if (dbUser) userIdToConnect = dbUser.id;
+    }
+
+    if (!userIdToConnect) {
+      return ApiResponseBuilder.unauthorized('Akun pengguna tidak ditemukan. Silakan login ulang');
+    }
+
+      const ktpImage = await saveBase64Image(ktpBookingImage, "documents");
+      const simImage = await saveBase64Image(simBookingImage, "documents");
+
+    const booking = await prisma.$transaction(async (tx) => {
+      const lockedCars = await tx.$queryRaw<Array<{ id: string; status: string }>>`
+         SELECT id, status FROM "cars" WHERE id = ${carId} FOR UPDATE
+       `;
+      if (lockedCars.length === 0 || lockedCars[0].status === 'MAINTENANCE') {
+        throw new Error('CAR_UNAVAILABLE');
+      }
+      const existingBookings = await tx.$queryRaw<Array<{ id: string }>>`
           SELECT id FROM "bookings"
          WHERE "carId" = ${carId}
-         AND "status" IN ('PENDING', 'WAITING_DP', 'DP_CONFIRMED', 'IN_PROGRESS', 'WAITING_RETURN')
+         AND "status" IN ('PENDING', 'WAITING_DP', 'DP_CONFIRMED', 'IN_PROGRESS', 'WAITING_RETURN', 'WAITING_PAYMENT')
          AND "startDateTime" < ${end}
          AND "endDateTime" > ${start}
-         FOR UPDATE
+         -- serialized via cars FOR UPDATE
        `;
 
-       if (existingBookings.length > 0) {
-         throw new Error('DOUBLE_BOOKING');
-       }
+      if (existingBookings.length > 0) {
+        throw new Error('DOUBLE_BOOKING');
+      }
 
-       const bookingData: any = {
-         car: { connect: { id: carId } },
-         user: { connect: { id: userIdToConnect } },
-         startDateTime: start,
-         endDateTime: end,
-         durationMinutes: durationMinutes,
-         serviceType: serviceType as string,
-         pickupLocation,
-         returnLocation,
-         basePrice,
-         discountAmount,
-         totalPrice,
-         dpAmount,
-         dpPaid: false,
-         fullPaid: false,
-         status: "PENDING",
-         paymentMethod: paymentMethod ? (paymentMethod as string) : null,
-         notes,
-         guestName,
-         guestEmail,
-         guestPhone,
-         ktpBookingImage: ktpImage,
-         simBookingImage: simImage,
-       };
+      const bookingData: any = {
+        car: { connect: { id: carId } },
+        user: { connect: { id: userIdToConnect } },
+        startDateTime: start,
+        endDateTime: end,
+        durationMinutes: durationMinutes,
+        serviceType: serviceType as string,
+        pickupLocation,
+        returnLocation,
+        basePrice,
+        discountAmount,
+        totalPrice,
+        dpAmount,
+        dpPaid: false,
+        fullPaid: false,
+        status: "PENDING",
+        paymentMethod: paymentMethod ? (paymentMethod as string) : null,
+        notes,
+        guestName,
+        guestEmail,
+        guestPhone,
+        ktpBookingImage: ktpImage,
+        simBookingImage: simImage,
+      };
 
-       const createdBooking = await tx.booking.create({
-         data: bookingData,
-         include: { car: true, user: { select: { name: true, email: true } } },
-       });
+      const createdBooking = await tx.booking.create({
+        data: bookingData,
+        include: { car: true, user: { select: { name: true, email: true } } },
+      });
 
-       await tx.car.update({
-         where: { id: carId },
-         data: { status: "BOOKED" },
-       });
+      await tx.car.update({
+        where: { id: carId },
+        data: { status: "BOOKED" },
+      });
 
-       return createdBooking;
-     });
+      return createdBooking;
+    });
 
     if (paymentMethod) {
       await prisma.payment.create({
@@ -250,7 +249,7 @@ export async function POST(req: NextRequest) {
         const durasiTeks = durationHours >= 24
           ? `${Math.floor(durationHours / 24)} hari ${durationHours % 24 ? `${Math.round(durationHours % 24)} jam` : ""}`.trim()
           : `${durationHours} jam`;
-        
+
         for (const admin of adminUsers) {
           await prisma.notification.create({
             data: {
@@ -305,21 +304,21 @@ export async function POST(req: NextRequest) {
       },
       { status: 201 }
     );
-   } catch (error: any) {
-     if (error?.message === 'DOUBLE_BOOKING') {
-       return ApiResponseBuilder.error('CONFLICT', 'Mobil sudah dipesan pada waktu tersebut. Silakan pilih waktu lain');
-     }
+  } catch (error: any) {
+    if (error?.message === 'DOUBLE_BOOKING') {
+      return ApiResponseBuilder.error('CONFLICT', 'Mobil sudah dipesan pada waktu tersebut. Silakan pilih waktu lain');
+    }
 
-     logError(createApiError('BOOKING_ERROR', error?.message), 'POST /api/booking');
-     
-     if (error?.code === 'P2002') {
-       return ApiResponseBuilder.error('CONFLICT', 'Booking dengan data yang sama sudah ada');
-     }
-     
-     if (error?.code?.startsWith('P')) {
-       return ApiResponseBuilder.databaseError(error);
-     }
-     
-     return ApiResponseBuilder.internalError(error, 'Booking Creation');
-   }
+    logError(createApiError('BOOKING_ERROR', error?.message), 'POST /api/booking');
+
+    if (error?.code === 'P2002') {
+      return ApiResponseBuilder.error('CONFLICT', 'Booking dengan data yang sama sudah ada');
+    }
+
+    if (error?.code?.startsWith('P')) {
+      return ApiResponseBuilder.databaseError(error);
+    }
+
+    return ApiResponseBuilder.internalError(error, 'Booking Creation');
+  }
 }

@@ -43,6 +43,20 @@ export async function PATCH(
       );
     }
 
+    // State machine guard: jangan izinkan verifikasi pada booking yang sudah final/dibatalkan
+    if (["CANCELLED", "REJECTED", "DENIED", "COMPLETED"].includes(booking.status)) {
+      return NextResponse.json(
+        { error: `Tidak dapat memverifikasi pembayaran untuk booking dengan status ${booking.status}` },
+        { status: 400 }
+      );
+    }
+    if (targetType === "DP" && !["PENDING", "WAITING_DP"].includes(booking.status)) {
+      return NextResponse.json(
+        { error: `Verifikasi DP hanya dapat dilakukan pada status PENDING atau WAITING_DP (saat ini: ${booking.status})` },
+        { status: 400 }
+      );
+    }
+
     const payment = await prisma.payment.findFirst({
       where: {
         bookingId,
@@ -158,10 +172,16 @@ export async function PATCH(
           });
         }
 
-        // Buat invoice
+        // Buat atau update invoice secara idempoten (cegah error P2002 jika invoice sudah pernah dibuat)
         const invoiceNumber = `INV/${new Date().getFullYear()}/${String(new Date().getMonth() + 1).padStart(2, '0')}/${booking.id.slice(-6).toUpperCase()}`;
-        await prisma.invoice.create({
-          data: {
+        await prisma.invoice.upsert({
+          where: { bookingId: booking.id },
+          update: {
+            penalty: booking.penaltyAmount || 0,
+            total: totalBill,
+            paymentStatus: "PAID",
+          },
+          create: {
             bookingId: booking.id,
             invoiceNumber,
             subtotal: booking.basePrice || booking.totalPrice,

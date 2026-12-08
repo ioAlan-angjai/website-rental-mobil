@@ -34,8 +34,9 @@ export async function POST(
       );
     }
 
-    // Pastikan booking milik user yang request
-    if (booking.userId && booking.userId !== currentUserId) {
+    // Pastikan booking milik user yang request (guest booking hanya oleh ADMIN)
+    const isAdmin = (session.user as any).role === "ADMIN";
+    if (!isAdmin && (!booking.userId || booking.userId !== currentUserId)) {
       return NextResponse.json(
         { error: "Anda tidak memiliki akses ke pemesanan ini" },
         { status: 403 }
@@ -56,17 +57,36 @@ export async function POST(
       );
     }
 
-    // Batalkan booking + kembalikan mobil ke AVAILABLE dalam satu transaksi
-    await prisma.$transaction([
-      prisma.booking.update({
-        where: { id: bookingId },
+    // Batalkan booking + kembalikan mobil ke AVAILABLE jika tidak ada booking aktif lain
+    const cancelled = await prisma.$transaction(async (tx) => {
+      const updated = await tx.booking.updateMany({
+        where: { id: bookingId, status: { in: ["PENDING", "WAITING_DP"] } },
         data: { status: "CANCELLED" },
-      }),
-      prisma.car.update({
-        where: { id: booking.carId },
-        data: { status: "AVAILABLE" },
-      }),
-    ]);
+      });
+      if (updated.count === 0) return false;
+
+      const otherActive = await tx.booking.count({
+        where: {
+          carId: booking.carId,
+          id: { not: bookingId },
+          status: { in: ["PENDING", "WAITING_DP", "DP_CONFIRMED", "IN_PROGRESS", "WAITING_RETURN", "WAITING_PAYMENT"] },
+        },
+      });
+      if (otherActive === 0 && booking.car.status !== "MAINTENANCE") {
+        await tx.car.update({
+          where: { id: booking.carId },
+          data: { status: "AVAILABLE" },
+        });
+      }
+      return true;
+    });
+
+    if (!cancelled) {
+      return NextResponse.json(
+        { error: "Booking sudah diproses dan tidak dapat dibatalkan" },
+        { status: 409 }
+      );
+    }
 
     // Batalkan semua payment PENDING terkait
     await prisma.payment.updateMany({

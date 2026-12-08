@@ -8,10 +8,10 @@ export function getEndpointLimiter(endpoint: string, options: RateLimitOptions =
     const defaultOptions: RateLimitOptions = {
       interval: 60000,
       maxRequests: 100,
-      keyGenerator: (req) => req.ip || 'anonymous',
+      prefix: endpoint,
     };
 
-    limiters.set(endpoint, createRateLimiter({ ...defaultOptions, ...options }));
+    limiters.set(endpoint, createRateLimiter({ ...defaultOptions, ...options, prefix: options.prefix || endpoint }));
   }
 
   return limiters.get(endpoint)!;

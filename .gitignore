@@ -49,3 +49,6 @@ yarn-error.log*
 
 /generated/prisma
 
+
+# Private uploaded files
+storage/

@@ -45,8 +45,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const safeSubfolder = subfolder.replace(/[^a-zA-Z0-9_-]/g, "");
-    const fileUrl = await saveUploadedFile(file, safeSubfolder, file.name);
+    const ALLOWED_SUBFOLDERS = ["general", "cars", "payments", "documents"];
+    const cleanedSubfolder = subfolder.replace(/[^a-zA-Z0-9_-]/g, "") || "general";
+    if (!ALLOWED_SUBFOLDERS.includes(cleanedSubfolder)) {
+      return ApiResponseBuilder.validationError('Subfolder upload tidak valid');
+    }
+    const fileUrl = await saveUploadedFile(file, cleanedSubfolder);
 
     return ApiResponseBuilder.success({
       url: fileUrl,

@@ -32,7 +32,7 @@ model User {
   ktpImage String?
   simImage  String?
 
-  role          String    @default("USER") // USER | ADMIN
+  role          String    @default("USER") // USER | ADMIN | OWNER
   avatar        String?   // profile photo
 
   // Relations

@@ -1,10 +1,25 @@
 import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
 import prisma from "@/lib/prisma";
 import { hash } from "bcryptjs";
 import * as crypto from "crypto";
 import { getEndpointLimiter } from "@/lib/middleware-rate-limit";
 
-const registerLimiter = getEndpointLimiter('POST /api/auth/register', { maxRequests: 3 });
+const registerLimiter = getEndpointLimiter("POST /api/auth/register", { maxRequests: 3 });
+
+const registerSchema = z.object({
+  name: z.string().trim().min(2, "Nama minimal 2 karakter").max(100).optional(),
+  email: z
+    .string()
+    .trim()
+    .email("Format email tidak valid")
+    .transform((v) => v.toLowerCase()),
+  password: z
+    .string()
+    .min(8, "Password minimal 8 karakter")
+    .max(100, "Password maksimal 100 karakter"),
+  phone: z.string().trim().max(25).optional(),
+});
 
 export async function POST(req: NextRequest) {
   const rateLimitResponse = registerLimiter(req);
@@ -13,20 +28,20 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const body = await req.json();
-    const { name, email, password, phone } = body;
-
-    // Validasi input
-    if (!email || !password) {
+    const body = await req.json().catch(() => null);
+    const parsed = registerSchema.safeParse(body);
+    if (!parsed.success) {
       return NextResponse.json(
-        { error: "Email dan password harus diisi" },
+        { error: parsed.error.issues[0]?.message || "Data registrasi tidak valid" },
         { status: 400 }
       );
     }
 
-    // Cek apakah email sudah terdaftar
+    const { name, email, password, phone } = parsed.data;
+
     const existingUser = await prisma.user.findUnique({
-      where: { email }
+      where: { email },
+      select: { id: true },
     });
 
     if (existingUser) {
@@ -36,34 +51,39 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Hash password
     const hashedPassword = await hash(password, 12);
-
-    // Buat user baru
-    const user = await prisma.user.create({
-      data: {
-        name: name || null,
-        email,
-        password: hashedPassword,
-        phone: phone || null,
-        role: "USER",
-      },
-    });
-
-    // Buat verification token
     const token = crypto.randomBytes(32).toString("hex");
-    const expires = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 jam
+    const expires = new Date(Date.now() + 24 * 60 * 60 * 1000);
 
-    await prisma.verificationToken.create({
-      data: {
-        identifier: email,
-        token,
-        expires,
-      },
+    const user = await prisma.$transaction(async (tx) => {
+      const created = await tx.user.create({
+        data: {
+          name: name || null,
+          email,
+          password: hashedPassword,
+          phone: phone || null,
+          role: "USER",
+        },
+        select: {
+          id: true,
+          name: true,
+          email: true,
+          phone: true,
+          role: true,
+          createdAt: true,
+        },
+      });
+
+      await tx.verificationToken.create({
+        data: {
+          identifier: email,
+          token,
+          expires,
+        },
+      });
+
+      return created;
     });
-
-    // Hapus password dari response
-    const { password: _, ...userWithoutPassword } = user;
 
     if (process.env.NODE_ENV !== "production") {
       console.log(`[AUTH] User registered: ${email}. Verification token: ${token}`);
@@ -72,7 +92,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       {
         message: "Registrasi berhasil. Silakan login.",
-        user: userWithoutPassword,
+        user,
       },
       { status: 201 }
     );

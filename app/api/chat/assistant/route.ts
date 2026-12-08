@@ -5,6 +5,7 @@ import { generateChatbotReply, ChatHistoryItem } from "@/lib/gemini-chatbot";
 const limiter = createRateLimiter({
   interval: 60 * 1000,
   maxRequests: 20,
+  prefix: "POST /api/chat/assistant",
 });
 
 // POST: Endpoint Asisten AI untuk pengunjung (guest / belum login)
@@ -20,14 +21,16 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Pesan tidak boleh kosong" }, { status: 400 });
     }
 
+    // Only accept USER turns from client-supplied guest history to prevent model-turn poisoning
     const rawHistory = Array.isArray(body?.history) ? body.history : [];
     const safeHistory: ChatHistoryItem[] = rawHistory
       .slice(-10)
-      .filter((item: any) => item && typeof item.message === "string")
+      .filter((item: any) => item && item.role === "USER" && typeof item.message === "string")
       .map((item: any) => ({
-        role: item.role === "USER" ? "USER" : "AI",
-        message: item.message.slice(0, 1000),
-      }));
+        role: "USER" as const,
+        message: item.message.trim().slice(0, 1000),
+      }))
+      .filter((item: ChatHistoryItem) => item.message.length > 0);
 
     const result = await generateChatbotReply({
       userMessage: rawMessage.trim().slice(0, 1000),
